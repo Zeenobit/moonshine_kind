@@ -5,7 +5,8 @@
 pub mod prelude {
     pub use crate::{CastInto, Kind};
     pub use crate::{
-        ComponentInstance, InsertInstance, InsertInstanceWorld, SpawnInstance, SpawnInstanceWorld,
+        ComponentInstance, EventInstance, InsertInstance, InsertInstanceWorld, SpawnInstance,
+        SpawnInstanceWorld,
     };
     pub use crate::{ContainsInstance, Instance, InstanceMut, InstanceRef, InstanceWorldMut};
     pub use crate::{GetInstanceCommands, InstanceCommand, InstanceCommands};
@@ -261,6 +262,30 @@ impl ComponentInstance for DeferredWorld<'_> {
         entity: Entity,
     ) -> Option<InstanceMut<'_, T>> {
         InstanceMut::from_entity(self.get_entity_mut(entity).ok()?)
+    }
+}
+
+pub trait EventInstance {
+    type Kind: Kind;
+
+    fn instance(&self) -> Instance<Self::Kind>;
+}
+
+impl<T: Component> EventInstance for On<'_, '_, Add<T>> {
+    type Kind = T;
+
+    fn instance(&self) -> Instance<Self::Kind> {
+        // SAFE: Bevy says we just added a new instance of `T`
+        unsafe { Instance::from_entity_unchecked(self.entity) }
+    }
+}
+
+impl<T: Component> EventInstance for On<'_, '_, Insert<T>> {
+    type Kind = T;
+
+    fn instance(&self) -> Instance<Self::Kind> {
+        // SAFE: Bevy says we just inserted a new instance of `T`
+        unsafe { Instance::from_entity_unchecked(self.entity) }
     }
 }
 
