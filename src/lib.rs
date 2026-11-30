@@ -289,6 +289,24 @@ impl<T: Component> EventInstance for On<'_, '_, Insert<T>> {
     }
 }
 
+impl<T: Component> EventInstance for On<'_, '_, Discard<T>> {
+    type Kind = T;
+
+    fn instance(&self) -> Instance<Self::Kind> {
+        // SAFE: Bevy says this event is triggered before `T` is discarded
+        unsafe { Instance::from_entity_unchecked(self.entity) }
+    }
+}
+
+impl<T: Component> EventInstance for On<'_, '_, Remove<T>> {
+    type Kind = T;
+
+    fn instance(&self) -> Instance<Self::Kind> {
+        // SAFE: Bevy says this event is triggered before `T` is removed
+        unsafe { Instance::from_entity_unchecked(self.entity) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
