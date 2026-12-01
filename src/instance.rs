@@ -24,6 +24,7 @@ use bevy_ecs::{
     system::EntityCommands,
     world::unsafe_world_cell::UnsafeWorldCell,
 };
+use bevy_ecs::template::{EntityTemplate, TemplateContext};
 use bevy_reflect::Reflect;
 
 use crate::{Any, CastInto, Kind};
@@ -74,6 +75,41 @@ use crate::{Any, CastInto, Kind};
 /// ```
 #[derive(Reflect)]
 pub struct Instance<T: Kind>(Entity, #[reflect(ignore)] PhantomData<T>);
+
+impl<T: Kind> FromTemplate for Instance<T> {
+    type Template = InstanceTemplate<T>;
+}
+
+#[derive(Default)]
+pub enum InstanceTemplate<T: Kind> {
+    Instance(Instance<T>),
+    #[default]
+    None
+}
+
+impl<T: Kind> Template for InstanceTemplate<T> {
+    type Output = Instance<T>;
+
+    fn build_template(&self, context: &mut TemplateContext) -> Result<Self::Output> {
+        match self {
+            InstanceTemplate::None => panic!("Instance not initialized"),
+            InstanceTemplate::Instance(instance) => Ok(*instance)
+        }
+    }
+
+    fn clone_template(&self) -> Self {
+        match self {
+            InstanceTemplate::None => InstanceTemplate::None,
+            InstanceTemplate::Instance(instance) => InstanceTemplate::Instance(*instance)
+        }
+    }
+}
+
+impl<T: Kind> From<Instance<T>> for InstanceTemplate<T> {
+    fn from(instance: Instance<T>) -> Self {
+        InstanceTemplate::Instance(instance)
+    }
+}
 
 impl<T: Kind> Instance<T> {
     /// Same as [`Entity::PLACEHOLDER`], but for an [`Instance<T>`].
