@@ -1012,7 +1012,7 @@ impl<'w, T: Kind> InstanceWorldMut<'w, T> {
     where
         T: Component,
     {
-        entity.contains::<T>().then(|| Self(entity, PhantomData))
+        entity.contains::<T>().then_some(Self(entity, PhantomData))
     }
 
     /// Creates a new [`InstanceMut<T>`] from an [`EntityMut`] without any validation.
@@ -1033,6 +1033,7 @@ impl<'w, T: Kind> InstanceWorldMut<'w, T> {
     /// Returns the mutable [`World`] associated with this [`InstanceWorldMut`].
     ///
     /// See [`EntityWorldMut::world_mut`] for additional details and usage safety.
+    #[allow(clippy::missing_safety_doc)]
     pub unsafe fn world_mut(&mut self) -> &mut World {
         self.0.world_mut()
     }
