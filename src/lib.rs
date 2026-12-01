@@ -265,9 +265,13 @@ impl ComponentInstance for DeferredWorld<'_> {
     }
 }
 
+/// Extension trait used to access event targets as an [`Instance<T>`] for standard [`Add`],
+/// [`Insert`], [`Discard`] and [`Remove`] events.
 pub trait EventInstance {
+    /// [`Kind`] of the event target.
     type Kind: Kind;
 
+    /// Returns the event target as an [`Instance<T>`].
     fn instance(&self) -> Instance<Self::Kind>;
 }
 

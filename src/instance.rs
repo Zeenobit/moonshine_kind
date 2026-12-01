@@ -10,9 +10,10 @@ use std::{
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::change_detection::MaybeLocation;
 use bevy_ecs::component::Mutable;
-use bevy_ecs::error::EntityCommandOutput;
+use bevy_ecs::error::{EntityCommandOutput, ErrorContext};
 use bevy_ecs::query::{EcsAccessType, FilteredAccessSet};
 use bevy_ecs::relationship::RelationshipSourceCollection;
+use bevy_ecs::template::TemplateContext;
 use bevy_ecs::{
     archetype::Archetype,
     change_detection::Tick,
@@ -24,7 +25,6 @@ use bevy_ecs::{
     system::EntityCommands,
     world::unsafe_world_cell::UnsafeWorldCell,
 };
-use bevy_ecs::template::{EntityTemplate, TemplateContext};
 use bevy_reflect::Reflect;
 
 use crate::{Any, CastInto, Kind};
@@ -80,27 +80,28 @@ impl<T: Kind> FromTemplate for Instance<T> {
     type Template = InstanceTemplate<T>;
 }
 
+#[doc(hidden)]
 #[derive(Default)]
 pub enum InstanceTemplate<T: Kind> {
     Instance(Instance<T>),
     #[default]
-    None
+    None,
 }
 
 impl<T: Kind> Template for InstanceTemplate<T> {
     type Output = Instance<T>;
 
-    fn build_template(&self, context: &mut TemplateContext) -> Result<Self::Output> {
+    fn build_template(&self, _context: &mut TemplateContext) -> Result<Self::Output> {
         match self {
             InstanceTemplate::None => panic!("Instance not initialized"),
-            InstanceTemplate::Instance(instance) => Ok(*instance)
+            InstanceTemplate::Instance(instance) => Ok(*instance),
         }
     }
 
     fn clone_template(&self) -> Self {
         match self {
             InstanceTemplate::None => InstanceTemplate::None,
-            InstanceTemplate::Instance(instance) => InstanceTemplate::Instance(*instance)
+            InstanceTemplate::Instance(instance) => InstanceTemplate::Instance(*instance),
         }
     }
 }
@@ -1002,9 +1003,11 @@ impl<T: Component> ContainsInstance<T> for InstanceMut<'_, T> {
     }
 }
 
+/// Similar to [`EntityWorldMut`], but with [`Kind`] semantics.
 pub struct InstanceWorldMut<'w, T: Kind>(EntityWorldMut<'w>, PhantomData<T>);
 
 impl<'w, T: Kind> InstanceWorldMut<'w, T> {
+    /// Creates a new [`InstanceWorldMut<T>`] from an [`EntityWorldMut`] if it contains a given [`Component`] of type `T`.
     pub fn from_entity(entity: EntityWorldMut<'w>) -> Option<Self>
     where
         T: Component,
@@ -1012,23 +1015,24 @@ impl<'w, T: Kind> InstanceWorldMut<'w, T> {
         entity.contains::<T>().then(|| Self(entity, PhantomData))
     }
 
+    /// Creates a new [`InstanceMut<T>`] from an [`EntityMut`] without any validation.
+    ///
+    /// # Safety
+    /// Assumes `entity` is a valid instance of kind `T`.
     pub unsafe fn from_entity_unchecked(entity: EntityWorldMut<'w>) -> Self {
         Self(entity, PhantomData)
     }
 
-    pub fn instance(&self) -> Instance<T> {
-        // SAFE: Enforced at construction
-        unsafe { Instance::from_entity_unchecked(self.entity()) }
-    }
-
-    pub fn entity(&self) -> Entity {
-        self.0.id()
-    }
-
+    /// Returns the [`World`] associated with this [`InstanceWorldMut`].
+    ///
+    /// See [`EntityWorldMut::world`] for additional details.
     pub fn world(&self) -> &World {
         self.0.world()
     }
 
+    /// Returns the mutable [`World`] associated with this [`InstanceWorldMut`].
+    ///
+    /// See [`EntityWorldMut::world_mut`] for additional details and usage safety.
     pub unsafe fn world_mut(&mut self) -> &mut World {
         self.0.world_mut()
     }
@@ -1048,6 +1052,13 @@ impl<'w, T: Kind> DerefMut for InstanceWorldMut<'w, T> {
     }
 }
 
+impl<'w, T: Kind> ContainsInstance<T> for InstanceWorldMut<'w, T> {
+    fn instance(&self) -> Instance<T> {
+        // SAFE: Enforced at construction
+        unsafe { Instance::from_entity_unchecked(self.entity()) }
+    }
+}
+
 /// Extension trait to access [`InstanceCommands<T>`] from [`Commands`].
 ///
 /// See [`InstanceCommands`] for more information.
@@ -1062,9 +1073,18 @@ impl<T: Kind> GetInstanceCommands<T> for Commands<'_, '_> {
     }
 }
 
+/// A command which gets executed for a given [`Instance<T>`].
+///
+/// This trait is similar to [`EntityCommand`], but with kind semantics. It may be used with [`InstanceCommands::queue`].
 pub trait InstanceCommand<T: Kind>: 'static + Send + Sync {
+    /// Output of this [`InstanceCommand`].
+    ///
+    /// See [`EntityCommandOutput`] and [`EntityCommand::Out`] for additional details.
     type Out: EntityCommandOutput;
 
+    /// Executes this command for the given [`Instance<T>`].
+    ///
+    /// See [`EntityCommand::apply`] for additional details.
     fn apply(self, instance: InstanceWorldMut<T>) -> Self::Out;
 }
 
@@ -1126,8 +1146,30 @@ impl<'a, T: Kind> InstanceCommands<'a, T> {
         Self(entity, PhantomData)
     }
 
+    /// Pushes an [`InstanceCommand<T>`] to the queue, which will get executed for the current [`Instance<T>`],
+    /// similar to [`EntityCommands::queue`].
     pub fn queue(&mut self, command: impl InstanceCommand<T>) -> &mut Self {
         self.0.queue(InstanceCommandExecutor(command, PhantomData));
+        self
+    }
+
+    /// Pushes an [`EntityCommand`] to the queue, which will get executed for the current [`Instance<T>`],
+    /// similar to [`EntityCommands::queue_silenced`].
+    pub fn queue_silenced(&mut self, command: impl InstanceCommand<T>) -> &mut Self {
+        self.0
+            .queue_silenced(InstanceCommandExecutor(command, PhantomData));
+        self
+    }
+
+    /// Pushes an [`EntityCommand`] to the queue, which will get executed for the current [`Instance<T>`],
+    /// similar to [`EntityCommands::queue_handled`].
+    pub fn queue_handled(
+        &mut self,
+        command: impl InstanceCommand<T>,
+        error_handler: impl FnOnce(BevyError, ErrorContext) + Send + 'static,
+    ) -> &mut Self {
+        self.0
+            .queue_handled(InstanceCommandExecutor(command, PhantomData), error_handler);
         self
     }
 
@@ -1247,7 +1289,10 @@ impl<T: Kind> ContainsInstance<T> for InstanceCommands<'_, T> {
 /// world.trigger_with(Eat { target: fruit }, EntityTrigger);
 /// ```
 #[macro_export]
-#[deprecated]
+#[deprecated(
+    since = "0.6.0",
+    note = "this macro is no longer required; use `#[derive(EntityEvent)]` normally. `#[event_target]` is compatible with `Instance<T>` too."
+)]
 macro_rules! impl_entity_event_from_instance {
     ($name:ident < $($gen:tt),+ $(,)? > $(where $($where:tt)+)? ) => {
         $crate::impl_entity_event_from_instance!($name<$($gen),+> { .instance, .. } $(where $($where)+)?);
@@ -1280,30 +1325,36 @@ macro_rules! impl_entity_event_from_instance {
 fn test_impl_entity_event_from_instance() {
     #![allow(unused)]
 
-    #[derive(Event)]
+    #[derive(EntityEvent)]
     struct Foo {
+        #[event_target]
         instance: Instance<Any>,
     }
 
-    #[derive(Event)]
-    struct Bar {
-        inst: Instance<Any>,
-    }
-
-    #[derive(Event)]
-    struct Baz<T: Kind> {
+    #[derive(EntityEvent)]
+    struct Bar<T: Kind> {
+        #[event_target]
         instance: Instance<T>,
     }
 
-    #[derive(Event)]
-    struct Bat<T: Kind> {
-        inst: Instance<T>,
-    }
+    let mut world = World::new();
+    let target: Instance<Any> = world.spawn_empty().id().into();
 
-    impl_entity_event_from_instance!(Foo);
-    impl_entity_event_from_instance!(Bar { .inst, .. });
-    impl_entity_event_from_instance!(Baz<T> where T: Kind);
-    impl_entity_event_from_instance!(Bat<T> { .inst, .. } where T: Kind);
+    // Convenient syntax
+    world.commands().trigger(Foo { instance: target });
+    world.commands().trigger(Bar { instance: target });
+
+    // Ugly, but permissable
+    world.commands().entity(target.entity()).trigger(|e| Foo {
+        // SAFE: It's the same entity
+        instance: unsafe { Instance::from_entity_unchecked(e) },
+    });
+
+    // Ugly, but permissable
+    world
+        .commands()
+        .entity(target.entity())
+        .trigger(|e| Bar { instance: e.into() });
 }
 
 // Experimental
